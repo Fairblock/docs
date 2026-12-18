@@ -1,0 +1,96 @@
+---
+title: "Encrypted Inference"
+description: "AI chat where only you and a verified hardware enclave can read your messages"
+---
+
+**Every prompt you send to an AI service can be read by whoever runs it.**
+
+People ask AI about their salaries, debts, taxes, and business plans. With a typical AI service, every one of those messages arrives as plain text. The provider, its cloud host, and every service in between can read, log, or store it.
+
+When prompts leak, it creates problems:
+
+<Warning>
+  - Financial questions reveal income, holdings, and plans
+  - Business prompts expose strategy, deals, and internal data
+  - Conversations can be logged, retained, or used for training without your control
+  - Requests are tied to your account, so a history of what you asked builds up over time
+</Warning>
+
+**Our thesis**: an AI conversation should be as private as an encrypted message. Only you and the model should be able to read it.
+
+## Defining Encrypted Inference
+
+Messages are encrypted in the user's browser and can only be decrypted inside a hardware enclave, an isolated environment in the processor whose memory, under the hardware's security model, neither the operator nor the cloud host can inspect. Before anything is sent, the browser checks the enclave's attestation, a signed hardware report, to confirm it is genuine and runs published software. This combination lets you:
+
+- Ask sensitive questions without exposing them to the provider or any intermediary
+- Verify the enclave yourself instead of relying on the provider's word
+- Use the AI service without revealing who you are to it
+
+<Note>
+  Unlike confidential transfers, which rely only on cryptography, encrypted inference relies on hardware enclaves. Fairblock limits that trust by having each user's browser verify the enclave independently before it sends anything, and again every half hour, and by refusing to send anything to an enclave that fails a check.
+</Note>
+
+## How It Works
+
+<Steps>
+  <Step title="Verify the enclave">
+    The browser fetches the enclave's attestation and checks it locally: the hardware manufacturer signed it, the enclave runs a published software release, and the encryption key it offers belongs to that enclave. If any check fails, nothing is sent.
+  </Step>
+  <Step title="Encrypt in the browser">
+    The browser encrypts the message to the enclave's verified key. It also creates a one-time key for the reply. Nothing readable leaves the browser.
+  </Step>
+  <Step title="Relay as ciphertext">
+    Fairblock's relay receives only ciphertext. It checks that every message is encrypted, works out the cost, and forwards the request under Fairblock's own account, so the inference provider cannot tell which user sent it.
+  </Step>
+  <Step title="Decrypt only inside the enclave">
+    The message is decrypted only inside the verified enclave, where the model reads it and writes the reply. Prompts and replies are not logged.
+  </Step>
+  <Step title="Encrypted reply">
+    The enclave encrypts the reply to the browser's one-time key. The reply travels back through the relay still encrypted, and the browser decrypts it as it arrives.
+  </Step>
+</Steps>
+
+## Who Can See What
+
+| Party | Can see | Can't see |
+| --- | --- | --- |
+| Fairblock's relay | Encrypted messages, the wallet and IP address behind each request, and each wallet's balance and spending | Message content |
+| Inference provider | Encrypted messages and token counts, all under Fairblock's account | Message content or which user sent it |
+| Hardware enclave | The conversation, inside protected memory | Which user sent it |
+| Anyone watching the chain | That a wallet sent Fairblock a confidential transfer | The amount |
+
+## Core Applications
+
+<AccordionGroup>
+  <Accordion title="Personal Finance" icon="wallet">
+    - Questions about taxes, budgets, debt, and investments
+    - Planning around income, holdings, and upcoming payments
+
+    The questions people most need help with are the ones they least want to share. Encryption keeps them between the user and the model.
+  </Accordion>
+
+  <Accordion title="Business & Treasury" icon="building-columns">
+    - Drafting deal terms, payroll plans, and internal reports
+    - Analyzing treasury positions and financial strategy
+
+    Business prompts are strategy. Use AI on sensitive material without handing it to a third party in plain text.
+  </Accordion>
+
+  <Accordion title="Agentic Finance" icon="network-wired">
+    - Agents that reason over private financial data
+    - Confidential decisions that should not be visible to the service running the model
+
+    Agents handle data their owners would never post publicly. Encrypted inference keeps that data out of reach of the infrastructure they run on.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Confidential AI Payments" icon="money-bill-transfer" href="/ai/confidential-payments">
+    Pay for AI with confidential transfers from a prepaid balance.
+  </Card>
+  <Card title="On-Device Inference" icon="microchip" href="/ai/on-device-inference">
+    Run an open model in your browser so messages never leave your device.
+  </Card>
+</CardGroup>

@@ -1,0 +1,49 @@
+---
+title: "Confidential AI Payments"
+description: "Pay for encrypted AI inference with confidential transfers from a prepaid balance"
+---
+
+**Paying for AI onchain shows how much, and how often, every wallet uses it.**
+
+Usage-based AI is billed per request. Settling each request publicly, or topping up with ordinary token transfers, puts every payment amount on the chain. Anyone can see how much a wallet spends on AI and when it spends it.
+
+Confidential AI payments keep those amounts encrypted. Users and agents fund a prepaid balance with a confidential transfer and pay for each reply from it, while the amounts stay hidden onchain.
+
+## How It Works
+
+<Steps>
+  <Step title="Sign in with your wallet">
+    Connect your wallet. No other login or account is needed.
+  </Step>
+  <Step title="Top up with a confidential transfer">
+    Add funds by sending a confidential stablecoin transfer to Fairblock. Your balance is credited once the transfer completes, and the amount stays encrypted onchain.
+  </Step>
+  <Step title="Pay for each reply">
+    Each reply is paid from your balance, and you're charged only what it actually cost. A reply that fails costs nothing.
+  </Step>
+  <Step title="One account for all users">
+    Fairblock pays the inference provider from a single account for all users. The provider cannot tell users apart, and no individual's spending appears onchain.
+  </Step>
+</Steps>
+
+## What Stays Private
+
+- **Top-up amounts** are encrypted onchain, like any confidential transfer.
+- **Per-reply charges** never touch the chain. They are recorded only in Fairblock's database.
+- **Message content** is never visible to Fairblock, even while it works out the cost of a reply.
+- **Wallet addresses** stay visible, as with every confidential transfer: anyone watching the chain can see that a wallet sent Fairblock a confidential transfer, but not the amount.
+
+## For Agents
+
+Agents that pay for services onchain expose every fee and settlement. Because a top-up is an ordinary confidential transfer, any confidential account can fund a balance, including an agent using the [Stabletrust API](/ct/guides/build/agentic-api). This brings the same model to agentic payments for inference: encrypted amounts onchain, and usage settled privately.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Encrypted Inference" icon="lock" href="/ai/encrypted-inference">
+    How messages are encrypted in the browser and read only inside a verified enclave.
+  </Card>
+  <Card title="Confidential Transfers" icon="money-bill-transfer" href="/ct/how-it-works/confidential-transfers">
+    How confidential deposits, transfers, and withdrawals work under the hood.
+  </Card>
+</CardGroup>

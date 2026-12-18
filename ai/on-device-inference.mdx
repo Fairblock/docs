@@ -1,0 +1,59 @@
+---
+title: "On-Device Inference"
+description: "Run an open model in your browser so messages never leave your device"
+---
+
+**The most private AI conversation is one that never leaves your device.**
+
+Encrypted inference keeps messages unreadable outside a verified hardware enclave. On-device inference goes one step further: the model runs in the user's own browser, so there is no remote service, no relay, and no enclave to trust. It is an optional mode for users who want the strongest privacy, at the cost of smaller models and simpler answers.
+
+## How It Works
+
+<Steps>
+  <Step title="Choose a model">
+    Your browser is checked to confirm it can run AI models, and open models of different sizes are offered. Smaller models answer faster and need less memory, while larger models give better answers.
+  </Step>
+  <Step title="Download once">
+    The model files are downloaded once and kept in the browser's storage. Later sessions start from the stored copy, with no new download.
+  </Step>
+  <Step title="Run on the device">
+    The model runs on the device's graphics processor through the browser. Messages and replies are processed entirely on the device and are never sent anywhere.
+  </Step>
+</Steps>
+
+<Note>
+  On-device inference needs no account, wallet, or payment. Downloaded models can be deleted from the browser at any time.
+</Note>
+
+## Encrypted or On-Device
+
+| | Encrypted inference | On-device inference |
+| --- | --- | --- |
+| **Where the model runs** | A verified hardware enclave | The user's own device |
+| **Who can read messages** | The user and the enclave | Only the user |
+| **What it relies on** | Encryption and enclave attestation | The user's own device |
+| **Models** | Large, capable open models | Smaller open models |
+| **Answers** | More detailed and capable | Simpler, best for everyday tasks |
+| **Cost** | Paid per reply from a prepaid balance | Free |
+| **Requirements** | A browser and a funded balance | A browser with graphics support and a one-time model download |
+
+## Requirements
+
+- A browser that supports WebGPU: a recent Chrome or Edge, or Safari on macOS or iOS 26
+- Enough graphics memory for the chosen model, from about 2 GB for the smallest model
+- Storage for the model files, from a few hundred megabytes to a few gigabytes
+
+<Note>
+  Chrome on Linux keeps WebGPU off by default. It can be turned on in Chrome's settings at `chrome://flags`.
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Encrypted Inference" icon="lock" href="/ai/encrypted-inference">
+    Use large models with messages encrypted end to end.
+  </Card>
+  <Card title="Confidential AI Payments" icon="money-bill-transfer" href="/ai/confidential-payments">
+    Pay for encrypted inference with confidential transfers.
+  </Card>
+</CardGroup>

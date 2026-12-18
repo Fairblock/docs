@@ -88,6 +88,14 @@
         ]
       },
       {
+        "group": "Confidential AI",
+        "pages": [
+          "ai/encrypted-inference",
+          "ai/confidential-payments",
+          "ai/on-device-inference"
+        ]
+      },
+      {
         "group": "Protected Execution",
         "pages": [
           "pep/overview",
