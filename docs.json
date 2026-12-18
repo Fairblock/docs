@@ -40,7 +40,8 @@
         "pages": [
           "overview",
           "high-level-architecture",
-          "protocol/the-fairblock-network"
+          "protocol/the-fairblock-network",
+          "nexus"
         ]
       },
       {
