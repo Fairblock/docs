@@ -1,0 +1,95 @@
+---
+title: "Encryption and Attestation"
+description: "Verify the enclave, encrypt the request, and decrypt the reply"
+---
+
+Every chat request takes four steps. The [Quick Start](/ai/api/quick-start#example) has the complete code, including the helper functions used here.
+
+## 1. Verify the Enclave
+
+Request the model's attestation with a new random nonce:
+
+```bash
+GET /attestation?model=<model id>&nonce=<32 random bytes, lowercase hex>
+```
+
+Check all of the following. If any check fails, do not send the request.
+
+| Check | How |
+| --- | --- |
+| **Hardware** | Verify `intel_quote` with `@phala/dcap-qvl`, using `/pccs` for Intel's collateral. The status must be `UpToDate` or `SWHardeningNeeded`. |
+| **Model and key type** | `model` is the requested model, and `signing_algo` is `ecdsa` |
+| **Key and nonce** | The quote's report data is the address of `signing_public_key` (last 20 bytes of its keccak-256 hash), 12 zero bytes, then your nonce |
+| **Debug mode** | Bit 0 of the TD attributes is `0` |
+| **Code** | `event_log` replays to RTMR3, and its compose hash matches both `app_compose` and a [published release](https://github.com/Dstack-TEE/private-ai-gateway/releases) |
+| **Operating system** | MRTD and RTMR0 to RTMR2 match the same release |
+| **Routing** | `service_capabilities.tee_only` is `true` |
+
+The measurements are in each `gateway-stable-*` release's `measurements.json`. Accept the current release, the previous one, and any upcoming one.
+
+`signing_public_key` is the key to encrypt to. The result can be reused for 30 minutes.
+
+## 2. Encrypt the Messages
+
+Encrypt the `content` of every message separately, with a new ephemeral key each time:
+
+```javascript
+async function aesKey(privateKey, publicKey, usage) {
+  const shared = secp256k1.getSharedSecret(privateKey, publicKey, true).slice(1);
+  const key = hkdf(sha256, shared, undefined, new TextEncoder().encode('ecdsa_encryption'), 32);
+  return crypto.subtle.importKey('raw', key, 'AES-GCM', false, [usage]);
+}
+
+async function encrypt(enclaveKey, text) {
+  const ephemeral = secp256k1.utils.randomSecretKey();
+  const key = await aesKey(ephemeral, fromHex(enclaveKey), 'encrypt');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text));
+  return toHex(concat(secp256k1.getPublicKey(ephemeral, false), iv, new Uint8Array(sealed)));
+}
+```
+
+The result is the hex of the ephemeral public key (65 bytes), the nonce (12 bytes), and the ciphertext with its tag.
+
+## 3. Send the Request
+
+Create a new key pair for the reply, and send its public key with the request:
+
+```javascript
+const replyKey = secp256k1.utils.randomSecretKey();
+
+const res = await fetch('https://confidential-ai.fairblock.network/v1/chat/completions', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.NEXUS_API_KEY}`,
+    'Content-Type': 'application/json',
+    'X-Venice-Tee-Client-Pub-Key': toHex(secp256k1.getPublicKey(replyKey, false)),
+    'X-Venice-Tee-Model-Pub-Key': enclaveKey,
+    'X-Venice-Tee-Signing-Algo': 'ecdsa',
+  },
+  body: JSON.stringify({
+    model,
+    messages: [{ role: 'user', content: await encrypt(enclaveKey, 'Hello') }],
+    max_tokens: 512,
+    stream: true,
+    stream_options: { include_usage: true },
+  }),
+});
+```
+
+To continue a conversation, send all previous messages again, each one encrypted again, including the assistant's replies.
+
+If the request fails with `enclave_key_rejected`, the enclave has a new key. Repeat step 1.
+
+## 4. Decrypt the Reply
+
+The reply arrives as server-sent events. Decrypt `choices[0].delta.content` in each event, and `delta.reasoning_content` for reasoning models:
+
+```javascript
+async function decrypt(replyKey, payload) {
+  const b = fromHex(payload);
+  const key = await aesKey(replyKey, b.slice(0, 65), 'decrypt');
+  const text = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(65, 77) }, key, b.slice(77));
+  return new TextDecoder().decode(text);
+}
+```

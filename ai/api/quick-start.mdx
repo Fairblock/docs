@@ -1,0 +1,243 @@
+---
+title: "Quick Start"
+description: "Create an API key and send your first end-to-end encrypted chat"
+---
+
+This guide takes you from an API key to a first encrypted chat in about five minutes. You need Node.js 20.3 or later, and a wallet with Confidential Credits.
+
+<Steps>
+  <Step title="Add Confidential Credits">
+    Open [Nexus](https://nexus.fairblock.network), connect your wallet, and go to **Confidential AI**. Choose **Add Confidential Credits** and top up. Requests made with your API keys are paid from this balance.
+  </Step>
+  <Step title="Create an API key">
+    In **Confidential AI**, open the **API keys** tab and choose **Create API key**. Copy the key when it is shown. It is shown only once.
+  </Step>
+  <Step title="Store the key">
+    Store the key as an environment variable on the machine that runs your code.
+
+    <CodeGroup>
+
+    ```bash macOS and Linux
+    export NEXUS_API_KEY="nexus_sk_..."
+    ```
+
+    ```powershell Windows
+    $env:NEXUS_API_KEY = "nexus_sk_..."
+    ```
+
+    </CodeGroup>
+  </Step>
+  <Step title="Check the key">
+    Request your balance. A JSON response with `balanceUsd` confirms that the key works.
+
+    ```bash
+    curl https://confidential-ai.fairblock.network/v1/account \
+      -H "Authorization: Bearer $NEXUS_API_KEY"
+    ```
+  </Step>
+  <Step title="Install the libraries">
+    The example uses three libraries: one for the elliptic curve, one for hashing, and one to verify Intel's signature on the enclave's hardware report.
+
+    ```bash
+    npm install @noble/curves@2.4.0 @noble/hashes@1.8.0 @phala/dcap-qvl@0.7.5
+    ```
+  </Step>
+  <Step title="Send your first chat">
+    Save the example below as `chat.mjs` and run it:
+
+    ```bash
+    node chat.mjs "In one sentence, what is homomorphic encryption?"
+    ```
+
+    It verifies the model's enclave, encrypts your message, sends it, and decrypts the reply as it streams. If any check on the enclave fails, it stops before sending anything.
+  </Step>
+</Steps>
+
+## Example
+
+```javascript chat.mjs expandable
+// One end-to-end encrypted chat with the Confidential AI API, verified in full. Node.js 20.3 or later.
+//
+//   npm install @noble/curves@2.4.0 @noble/hashes@1.8.0 @phala/dcap-qvl@0.7.5
+//   NEXUS_API_KEY=nexus_sk_... node chat.mjs "Your message"
+//
+// 1. Verify the model's enclave: Intel's signature, a fresh report naming the encryption key, no debug
+//    mode, and code and OS image that match a release Phala publishes on GitHub.
+// 2. Encrypt the message to the enclave's key.
+// 3. Send it, then decrypt the reply as it streams.
+
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256, sha384 } from '@noble/hashes/sha2.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
+import { getCollateralAndVerify } from '@phala/dcap-qvl';
+
+const API = process.env.NEXUS_API_URL ?? 'https://confidential-ai.fairblock.network/v1';
+const KEY = process.env.NEXUS_API_KEY;
+const auth = { Authorization: `Bearer ${KEY}` };
+
+// ---------- helpers ----------
+
+const toHex = (b) => Buffer.from(b).toString('hex');
+const fromHex = (h) => Uint8Array.from(Buffer.from(h.replace(/^0x/, ''), 'hex'));
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const concat = (...parts) => Uint8Array.from(Buffer.concat(parts));
+
+async function api(path, init = {}) {
+  const res = await fetch(`${API}${path}`, { ...init, headers: { ...auth, ...init.headers } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(`${path}: ${res.status} ${body.error ?? res.statusText}`);
+  }
+  return res;
+}
+
+// ---------- encryption: ECDH (secp256k1) + HKDF-SHA256 + AES-256-GCM ----------
+
+const INFO = new TextEncoder().encode('ecdsa_encryption');
+
+async function aesKey(privateKey, publicKey, usage) {
+  const shared = secp256k1.getSharedSecret(privateKey, publicKey, true).slice(1);
+  const key = hkdf(sha256, shared, undefined, INFO, 32);
+  return crypto.subtle.importKey('raw', key, 'AES-GCM', false, [usage]);
+}
+
+/** hex( ephemeral public key (65 bytes) || nonce (12 bytes) || ciphertext and tag ) */
+async function encrypt(enclaveKeyHex, text) {
+  const ephemeral = secp256k1.utils.randomSecretKey();
+  const key = await aesKey(ephemeral, fromHex(enclaveKeyHex), 'encrypt');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text)));
+  return toHex(concat(secp256k1.getPublicKey(ephemeral, false), iv, sealed));
+}
+
+async function decrypt(privateKey, payloadHex) {
+  const b = fromHex(payloadHex);
+  const key = await aesKey(privateKey, b.slice(0, 65), 'decrypt');
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(65, 77) }, key, b.slice(77)));
+}
+
+// ---------- attestation ----------
+
+/** The gateway releases Phala publishes: upcoming ones, the current one and the one before it. */
+async function publishedReleases() {
+  const all = await (await fetch('https://api.github.com/repos/Dstack-TEE/private-ai-gateway/releases?per_page=50')).json();
+  const stable = all.filter((r) => /^gateway-stable-/.test(r.tag_name) && !r.draft);
+  const published = stable.filter((r) => !r.prerelease).sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, 2);
+  const releases = [];
+  for (const r of [...stable.filter((r) => r.prerelease), ...published]) {
+    const asset = r.assets.find((a) => a.name === 'measurements.json');
+    const m = asset && (await (await fetch(asset.browser_download_url)).json());
+    if (m?.domains?.includes('inference.phala.com')) releases.push({ release: m.release, compose: m.app.compose_hash, os: m.os });
+  }
+  return releases;
+}
+
+/** Replays the boot log into RTMR3 and returns the hash of the code (docker-compose) it measured. */
+function measuredCode(eventLog, appCompose, rtMr3) {
+  const events = typeof eventLog === 'string' ? JSON.parse(eventLog) : eventLog;
+  let mr = new Uint8Array(48);
+  let ready = false;
+  const composes = [];
+  for (const e of events.filter((e) => e.imr === 3)) {
+    const type = new Uint8Array(4);
+    new DataView(type.buffer).setUint32(0, e.event_type, true);
+    const enc = new TextEncoder();
+    const digest = sha384(concat(type, enc.encode(`:${e.event}:`), fromHex(e.event_payload)));
+    if (e.event_type !== 0x08000001 || !same(digest, fromHex(e.digest))) throw new Error(`Boot event "${e.event}" doesn't match its digest`);
+    mr = sha384(concat(mr, digest));
+    if (e.event === 'system-ready') ready = true;
+    if (e.event === 'compose-hash' && !ready) composes.push(e.event_payload.toLowerCase());
+  }
+  if (!same(mr, rtMr3)) throw new Error("The boot log doesn't replay to the quote's RTMR3");
+  const hash = toHex(sha256(new TextEncoder().encode(appCompose)));
+  if (composes.length !== 1 || composes[0] !== hash) throw new Error("The reported code isn't the measured code");
+  return hash;
+}
+
+/** Checks the model's enclave and returns the key to encrypt to. Throws if any check fails. */
+async function verifyEnclave(model) {
+  const nonce = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const doc = await (await api(`/attestation?model=${encodeURIComponent(model)}&nonce=${nonce}`)).json();
+
+  // Intel signed the report, and the platform's security patches are current.
+  const verified = await getCollateralAndVerify(fromHex(doc.intel_quote), `${API}/pccs`);
+  if (!['UpToDate', 'SWHardeningNeeded'].includes(verified.status)) throw new Error(`Platform security state: ${verified.status}`);
+  const td = verified.report.asTd10();
+
+  // The report was made for this nonce, and names the key the enclave offers.
+  if (doc.model !== model || doc.signing_algo !== 'ecdsa') throw new Error('The attestation is for another model or key type');
+  const key = doc.signing_public_key.replace(/^0x/, '').replace(/^(?=[0-9a-f]{128}$)/i, '04').toLowerCase();
+  const address = keccak_256(fromHex(key).slice(1)).slice(12);
+  const rd = td.reportData;
+  if (!same(rd.slice(32), fromHex(nonce)) || !same(rd.slice(0, 20), address) || rd.slice(20, 32).some((b) => b)) throw new Error("The report doesn't name this nonce and key");
+
+  // Not in debug mode, where the host could read the enclave's memory.
+  if (td.tdAttributes[0] & 1) throw new Error('The enclave runs in debug mode');
+
+  // The code and OS image are a published release.
+  const ev = doc.attestation?.evidence ?? doc.info?.tcb_info;
+  const code = measuredCode(ev.event_log, ev.app_compose, td.rtMr3);
+  const release = (await publishedReleases()).find((r) => r.compose === code && r.os.mrtd === toHex(td.mrTd) && r.os.rtmr0 === toHex(td.rtMr0) && r.os.rtmr1 === toHex(td.rtMr1) && r.os.rtmr2 === toHex(td.rtMr2));
+  if (!release) throw new Error("The enclave's code or OS image isn't a published release");
+
+  // The gateway sends messages only to verified enclaves.
+  if (doc.service_capabilities?.tee_only !== true) throw new Error('The gateway may send messages outside an enclave');
+  return { key, release: release.release };
+}
+
+// ---------- chat ----------
+
+const prompt = process.argv.slice(2).join(' ') || 'Hello!';
+const { data: models } = await (await api('/models')).json();
+const model = models[0].id; // the cheapest
+const enclave = await verifyEnclave(model);
+console.error(`${model}: enclave verified (${enclave.release})\n`);
+
+const replyKey = secp256k1.utils.randomSecretKey();
+const res = await api('/chat/completions', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-Venice-Tee-Client-Pub-Key': toHex(secp256k1.getPublicKey(replyKey, false)),
+    'X-Venice-Tee-Model-Pub-Key': enclave.key,
+    'X-Venice-Tee-Signing-Algo': 'ecdsa',
+  },
+  body: JSON.stringify({
+    model,
+    messages: [{ role: 'user', content: await encrypt(enclave.key, prompt) }],
+    max_tokens: 512,
+    stream: true,
+    stream_options: { include_usage: true },
+  }),
+});
+
+let buffer = '';
+for await (const chunk of res.body) {
+  buffer += Buffer.from(chunk).toString();
+  const lines = buffer.split('\n');
+  buffer = lines.pop();
+  for (const line of lines) {
+    if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+    const event = JSON.parse(line.slice(5));
+    const text = event.choices?.[0]?.delta?.content;
+    if (text) process.stdout.write(await decrypt(replyKey, text));
+    if (event.usage) console.error(`\n\n${event.usage.prompt_tokens} tokens in, ${event.usage.completion_tokens} out, $${event.cost?.usd} charged before markup`);
+  }
+}
+```
+
+<Note>
+  The example uses the cheapest model. To list every model with its price, call `GET /models`. See the [API Reference](/ai/api/reference#list-models).
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Encryption and Attestation" icon="lock" href="/ai/api/encryption">
+    What each check in the example proves, and how to hold a conversation over several turns.
+  </Card>
+  <Card title="API Reference" icon="code" href="/ai/api/reference">
+    Every endpoint, with its parameters, responses and errors.
+  </Card>
+</CardGroup>

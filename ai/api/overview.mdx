@@ -1,0 +1,55 @@
+---
+title: "Confidential AI API"
+sidebarTitle: "Overview"
+description: "End-to-end encrypted AI inference for your own applications and agents, paid from a confidential balance"
+---
+
+The Confidential AI API gives your applications the same encrypted chat as [Encrypted Inference](/ai/encrypted-inference) in Nexus. Your code encrypts each message to a verified hardware enclave, so neither Fairblock nor the inference provider can read prompts or replies. Requests are paid from your Confidential Credits.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/ai/api/quick-start">
+    Create an API key and send your first encrypted chat.
+  </Card>
+  <Card title="Encryption and Attestation" icon="lock" href="/ai/api/encryption">
+    How to verify the enclave and encrypt each request.
+  </Card>
+  <Card title="API Reference" icon="code" href="/ai/api/reference">
+    Every endpoint, with its parameters, responses and errors.
+  </Card>
+  <Card title="Confidential AI Payments" icon="money-bill-transfer" href="/ai/confidential-payments">
+    How the prepaid balance and confidential top-ups work.
+  </Card>
+</CardGroup>
+
+## How a Request Works
+
+<Steps>
+  <Step title="Verify the enclave">
+    Your code fetches the model's attestation and checks it: Intel signed the hardware report, the report names the enclave's encryption key, and the enclave runs a release that Phala publishes.
+  </Step>
+  <Step title="Encrypt">
+    Your code encrypts each message to the enclave's key, and creates a one-time key for the reply.
+  </Step>
+  <Step title="Send">
+    The request carries only ciphertext. The API checks that every message is encrypted, reserves the reply's maximum cost from your balance, and forwards the request.
+  </Step>
+  <Step title="Decrypt">
+    The reply streams back encrypted to your one-time key, and your code decrypts it. You are charged the reply's actual cost.
+  </Step>
+</Steps>
+
+## Connection Details
+
+| | |
+| --- | --- |
+| **Base URL** | `https://confidential-ai.fairblock.network/v1` |
+| **Authentication** | `Authorization: Bearer <API key>` |
+| **Format** | JSON requests. Chat replies stream as server-sent events, in the OpenAI chat completions format. |
+
+## Authentication
+
+Create an API key in Nexus: open **Confidential AI**, then the **API keys** tab. Each key is tied to your wallet and spends from its Confidential Credits. You can give a key an expiry date and a spending limit, and delete it at any time.
+
+<Warning>
+  Keep API keys on your servers. Anyone who has a key can spend your credits. Do not put a key in a web page or a mobile app.
+</Warning>

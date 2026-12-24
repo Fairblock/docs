@@ -93,7 +93,16 @@
         "pages": [
           "ai/encrypted-inference",
           "ai/confidential-payments",
-          "ai/on-device-inference"
+          "ai/on-device-inference",
+          {
+            "group": "Confidential AI API",
+            "pages": [
+              "ai/api/overview",
+              "ai/api/quick-start",
+              "ai/api/encryption",
+              "ai/api/reference"
+            ]
+          }
         ]
       },
       {

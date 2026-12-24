@@ -1,0 +1,198 @@
+---
+title: "API Reference"
+description: "Endpoints, parameters, responses and errors of the Confidential AI API"
+---
+
+Base URL: `https://confidential-ai.fairblock.network/v1`
+
+Send your API key on every request:
+
+```
+Authorization: Bearer nexus_sk_...
+```
+
+| Endpoint | Description |
+| --- | --- |
+| [`GET /models`](#list-models) | The available models and their prices |
+| [`GET /attestation`](#get-an-attestation) | A model's enclave attestation |
+| [`POST /chat/completions`](#create-a-chat-completion) | An end-to-end encrypted chat |
+| [`GET /account`](#get-the-account) | Your balance, top-ups and recent charges |
+| [`GET /config`](#get-the-configuration) | Payment networks, limits and the default model |
+| [`POST /topups`](#report-a-top-up) | Reports a payment to add credits |
+| `GET /pccs/...` | Intel's collateral for verifying an attestation. No key needed. |
+
+## List Models
+
+```
+GET /models
+```
+
+The models whose enclave runs a published release, cheapest first.
+
+```json
+{
+  "data": [
+    {
+      "id": "e2ee-qwen-2-5-7b-p",
+      "name": "Qwen 2.5 7B",
+      "providers": ["alibaba"],
+      "contextTokens": 32000,
+      "maxOutputTokens": 4096,
+      "reasoning": false,
+      "vision": false,
+      "pricing": { "inputUsdPerM": 0.05, "outputUsdPerM": 0.13, "cacheReadUsdPerM": null }
+    }
+  ]
+}
+```
+
+Prices are in US dollars per million tokens, before Fairblock's markup (see [`GET /config`](#get-the-configuration)).
+
+## Get an Attestation
+
+```
+GET /attestation?model=<id>&nonce=<hex>
+```
+
+| Parameter | Description |
+| --- | --- |
+| `model` | A model `id` from `GET /models` |
+| `nonce` | 32 random bytes, as 64 lowercase hex characters. Use a new nonce for every request. |
+
+Returns the enclave's attestation document unchanged. The fields to check are `intel_quote`, `signing_public_key`, `signing_algo`, `model`, `attestation.evidence` (`event_log`, `app_compose`) and `service_capabilities`. See [Verify the Enclave](/ai/api/encryption#1-verify-the-enclave).
+
+## Create a Chat Completion
+
+```
+POST /chat/completions
+```
+
+**Headers**
+
+| Header | Value |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `X-Venice-Tee-Client-Pub-Key` | Your reply key, uncompressed secp256k1 in hex |
+| `X-Venice-Tee-Model-Pub-Key` | The enclave key from the verified attestation |
+| `X-Venice-Tee-Signing-Algo` | `ecdsa` |
+
+**Body**
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `model` | Yes | A model `id` |
+| `messages` | Yes | Up to 200 messages, each `{ "role", "content" }`. `role` is `system`, `user` or `assistant`; the last message must be from the user. `content` must be encrypted. |
+| `max_tokens` | Yes | The most tokens the reply may use, from 1 to the model's limit (at most 4,096) |
+| `stream` | Yes | `true` |
+| `stream_options` | Yes | `{ "include_usage": true }` |
+| `temperature` | No | From 0 to 2 |
+| `top_p` | No | Greater than 0, at most 1 |
+
+No other fields are accepted. The body may be at most 2 MB.
+
+**Response**
+
+Server-sent events in the OpenAI chat completions format. Each `delta.content` (and `delta.reasoning_content`) is encrypted to your reply key. The last event before `data: [DONE]` carries the token counts and the inference cost:
+
+```json
+{ "choices": [], "usage": { "prompt_tokens": 39, "completion_tokens": 39 }, "cost": { "usd": 0.00000702 } }
+```
+
+If your balance cannot cover `max_tokens`, the reply is shortened to what it covers, and the `X-AI-Max-Tokens` response header gives the new limit.
+
+**Billing**
+
+Before the reply starts, the reply's maximum cost is reserved from your balance. When it ends, you are charged its actual cost plus Fairblock's markup, and the rest is released. If the inference provider fails, you are not charged. If your code stops reading early, you are charged for what was generated.
+
+## Get the Account
+
+```
+GET /account
+```
+
+```json
+{
+  "signedIn": true,
+  "address": "0x2893...F425",
+  "balanceUsd": 0.4987,
+  "heldUsd": 0,
+  "fundedUsd": 0.5,
+  "topups": [
+    { "id": "8453:0x...", "chainId": 8453, "txHash": "0x...", "status": "credited", "reason": null, "amountUsd": 0.5, "at": 1798000000000 }
+  ],
+  "charges": [
+    { "requestId": "chatcmpl-...", "model": "e2ee-qwen-2-5-7b-p", "usd": 0.0000084, "at": 1798000000000 }
+  ]
+}
+```
+
+`balanceUsd` is what you can spend now. `heldUsd` is reserved for replies in progress. `charges` lists the 20 most recent charges.
+
+## Get the Configuration
+
+```
+GET /config
+```
+
+```json
+{
+  "maxCompletionTokens": 4096,
+  "defaultModel": "e2ee-kimi-k3-1-pro-p",
+  "billing": {
+    "enabled": true,
+    "treasury": "0x...",
+    "nets": [{ "key": "base", "chainId": 8453, "contract": "0x...", "tokens": ["usdc", "usdt", "cusd"], "publicTokens": ["usdc"] }],
+    "markupPercent": 0,
+    "minTopUpUsd": 0.5,
+    "maxTopUpUsd": 500,
+    "maxBalanceUsd": 1000
+  }
+}
+```
+
+## Report a Top-Up
+
+```
+POST /topups
+```
+
+To add credits from your code instead of in Nexus, send stablecoins from the key's wallet to `billing.treasury`, then report the transaction:
+
+- **Confidential transfer:** any token in `tokens`, with the [Stabletrust SDK](/ct/get-started/quick-start). The amount stays encrypted onchain.
+- **Plain transfer:** a token in `publicTokens`, as an ordinary ERC-20 transfer. The amount is public onchain.
+
+```json
+{ "chainId": 8453, "txHash": "0x..." }
+```
+
+The response is the account, as from `GET /account`. The top-up shows `pending` until the transfer has enough confirmations, then `credited`. Stablecoins count at $1 each.
+
+## Errors
+
+Errors are JSON: `{ "error": "<message>", "type": "<type>" }`.
+
+| Status | Type | Meaning |
+| --- | --- | --- |
+| 400 | | The request is malformed, or a message is not encrypted |
+| 400 | `enclave_key_rejected` | The enclave has a new key. Verify its attestation again. |
+| 401 | `invalid_api_key` | The key was deleted, has expired, or is mistyped |
+| 401 | `sign_in_required` | No API key was sent |
+| 402 | `insufficient_balance` | Your balance cannot cover the request. The response includes `availableUsd`. |
+| 402 | `key_limit` | The key has reached its spending limit |
+| 403 | `access_required` | No valid API key was sent, while access is limited to invited users |
+| 413 | | The request body is larger than 2 MB |
+| 429 | `too_many_replies` | Two replies are already streaming for this account |
+| 429 | | Too many requests. Wait for the time in the `Retry-After` header. |
+| 502 | | The inference provider failed or did not respond |
+| 503 | | The service is not available |
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Requests | 20 per minute for chats and attestations, per IP address |
+| Replies streaming at once | 2 per account |
+| Reply length | 5 minutes |
+| Messages per request | 200 |
+| Request body | 2 MB |
+| API keys | 10 per wallet |
